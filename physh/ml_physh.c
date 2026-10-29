@@ -4,6 +4,7 @@
 #define CAML_INTERNALS
 #include <caml/version.h>
 #include <caml/alloc.h>
+#include <caml/fail.h>
 #include <caml/memory.h>
 #include <caml/mlvalues.h>
 #include <caml/gc.h>
@@ -603,4 +604,18 @@ value ml_physh_map_remove_fast (value t, value key)
   if (!tables_valid(t))
     return STALE;
   return try_remove(t, key, MAP_WIDTH);
+}
+
+// JS iteration stubs, only used with js_of_ocaml (see physh.js)
+
+value ml_physh_js_iter (value t)
+{
+  (void)t;
+  caml_failwith("Physh: ml_physh_js_iter is only available in JS");
+}
+
+value ml_physh_js_next (value it)
+{
+  (void)it;
+  caml_failwith("Physh: ml_physh_js_next is only available in JS");
 }

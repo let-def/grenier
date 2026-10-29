@@ -1,6 +1,9 @@
 (* Tables are manipulated by the C stubs (ml_physh.c), the layout of the
    record must match. Creating a table does not call C: an empty table has no
-   storage, tables are allocated on first use. *)
+   storage, tables are allocated on first use.
+
+   With js_of_ocaml, the stubs (physh.js) use a JS Map or Set, stored in
+   [major], with its size in [major_fill]. The other fields are unused. *)
 type table = {
   mutable witness : Obj.t;   (* a key of the minor table *)
   mutable minor_fill : int;
@@ -18,6 +21,11 @@ let create_table () = {
   major_fill = 0;
   major = Obj.repr [||];
 }
+
+(* The primitive, rather than [Sys.backend_type], is a compile-time constant *)
+external backend_type : unit -> Sys.backend_type = "%backend_type"
+
+let js = match backend_type () with Native | Bytecode -> false | Other _ -> true
 
 let length t = t.minor_fill + t.major_fill
 let is_empty t = length t = 0
@@ -39,17 +47,20 @@ let reset t =
 
 (* Keep the storage: empty slots hold [empty].
    A table without storage is the static [[||]], which must not be passed to
-   Array.fill (OCaml 4 asserts that the array is in the heap). *)
+   Array.fill (OCaml 4 asserts that the array is in the heap).
+   With JS, there is no storage to keep. *)
 let clear t =
-  let fill (a : Obj.t) =
-    let n = Obj.size a in
-    if n > 0 then Array.fill (Obj.obj a) 0 n empty
-  in
-  fill t.minor;
-  fill t.major;
-  t.witness <- Obj.repr ();
-  t.minor_fill <- 0;
-  t.major_fill <- 0
+  if js then reset t else begin
+    let fill (a : Obj.t) =
+      let n = Obj.size a in
+      if n > 0 then Array.fill (Obj.obj a) 0 n empty
+    in
+    fill t.minor;
+    fill t.major;
+    t.witness <- Obj.repr ();
+    t.minor_fill <- 0;
+    t.major_fill <- 0
+  end
 
 (* Fast paths do not allocate. They fail when the table needs a sync
    (after a minor collection or a compaction) or has to grow, the OCaml side
@@ -140,10 +151,26 @@ let fold_slots width f t acc =
   done;
   !acc
 
+(* JS only: iterate the JS Map or Set of a table with a JS iterator. [next]
+   returns the next entry, a pair (the key twice for sets), or [empty]. The
+   OCaml side calls [f], so that effects work.
+   Modifying the table during the iteration is safe, as with JS iterators. *)
+external js_iter : table -> Obj.t = "ml_physh_js_iter"
+external js_next : Obj.t -> Obj.t = "ml_physh_js_next"
+
+let js_fold f t acc =
+  let it = js_iter t in
+  let rec loop acc =
+    let e = js_next it in
+    if e == empty then acc else loop (f (Obj.field e 0) (Obj.field e 1) acc)
+  in
+  loop acc
+
 module Set = struct
   include Set_core
 
   let fold f t acc =
+    if js then js_fold (fun k _ acc -> f (Obj.obj k) acc) t acc else
     fold_slots 1 (fun table i acc -> f (Obj.obj (Array.unsafe_get table i)) acc) t acc
 
   let iter f t = fold (fun x () -> f x) t ()
@@ -202,6 +229,7 @@ module Map = struct
     if Obj.repr r == stale then (sync t; remove t k)
 
   let fold f t acc =
+    if js then js_fold (fun k v acc -> f (Obj.obj k) (Obj.obj v) acc) t acc else
     fold_slots 2 (fun table i acc ->
         f (Obj.obj (Array.unsafe_get table i))
           (Obj.obj (Array.unsafe_get table (i + 1))) acc) t acc

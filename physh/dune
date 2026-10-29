@@ -4,11 +4,13 @@
  (public_name grenier.physh)
  (wrapped false)
  (foreign_stubs (language c) (names ml_physh))
+ (js_of_ocaml (javascript_files physh.js))
  (synopsis "Physical hashtable and hashset"))
 
 (executable
  (name test_physh)
  (modules test_physh ref)
+ (modes exe byte)
  (libraries physh))
 
 (executable
@@ -27,3 +29,16 @@
  (enabled_if (>= %{ocaml_version} 5.0))
  (deps ./test_physh_domains.exe)
  (action (run %{deps})))
+
+; The tests under js_of_ocaml. Opt-in, so that the default build does not
+; need js_of_ocaml:
+;   dune build @physh/runtest-js          (runs with node)
+;   JS=gjs dune build @physh/runtest-js   (or any other JS shell)
+; js_of_ocaml is run from the shell, so that no rule of the default build
+; depends on it.
+(rule
+ (alias runtest-js)
+ (deps test_physh.bc physh.js)
+ (action
+  (system
+   "d=$(mktemp -d) && js_of_ocaml physh.js test_physh.bc -o $d/test_physh.js && ${JS:-node} $d/test_physh.js; r=$?; rm -rf $d; exit $r")))
